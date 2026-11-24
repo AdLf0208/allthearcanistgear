@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:item_model": "allthearcanistgear:vibranium_leggings"
+  },
+  "template": "minecraft:leather_leggings"
+}

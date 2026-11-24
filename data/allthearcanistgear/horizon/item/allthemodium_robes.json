@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:item_model": "allthearcanistgear:allthemodium_robes"
+  },
+  "template": "minecraft:leather_chestplate"
+}

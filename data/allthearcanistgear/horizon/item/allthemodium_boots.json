@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:item_model": "allthearcanistgear:allthemodium_boots"
+  },
+  "template": "minecraft:leather_boots"
+}
