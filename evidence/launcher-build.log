@@ -1,0 +1,18 @@
+launcher-game.sh: native-build allthearcanistgear against nightly-2026-11-20-0a875da (the mod compiles; the game is prebuilt)
+Checking 1 mod
+Using the mod tools for the Nov 20 update kept from an earlier build
+Prebuilt game: only the mods compile (optimized)
+Compiling the mods against the prebuilt game
+Compiling allthearcanistgear (1 of 1)
+Installing the build
+Your mods are built (took 4 s).
+native-0a875da-519a24473668 built and selected for its instance.
+launcher-game.sh: built native-0a875da-519a24473668; exported to /home/adlf/.cache/horizon-e2e/0a875da/allthearcanistgear
+export GAME=/home/adlf/.cache/horizon-e2e/0a875da/allthearcanistgear/horizon-client
+export CTL=/home/adlf/.cache/horizon-e2e/0a875da/allthearcanistgear/horizon-ctl
+export CONTROL_GAME=/home/adlf/.cache/horizon-e2e/0a875da/control/horizon-client
+export RES=/home/adlf/.cache/horizon-e2e/root/data/horizon-launcher/versions/nightly-2026-11-20-0a875da/.local/horizon-client/26.3
+export HORIZON_RES=/home/adlf/.cache/horizon-e2e/root/data/horizon-launcher/versions/nightly-2026-11-20-0a875da/.local/horizon-client/26.3
+export E2E_TMP=/home/adlf/.cache/horizon-e2e/scratch
+export SOCK=/home/adlf/.cache/horizon-e2e/scratch/allthearcanistgear-e2e.sock
+export GSOCK=/home/adlf/.cache/horizon-e2e/scratch/allthearcanistgear-e2e-guest.sock
