@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# In-game check for All The Arcanist Gear 0.1.0 (SDK pin 0a875da).
+# In-game check for All The Arcanist Gear 0.1.2 (SDK pin 11cd443).
 #
 # The package is a flat `.hmod` compiled into the game by the launcher, so GAME
 # must name that build and CTL its own control tool:
@@ -17,20 +17,31 @@
 # isolation case: allthemodium cannot do what only unobtainium is configured to.
 #
 # MODE=control writes every capability flag false in config/allthearcanistgear.conf:
-# the very same protection assertions must then fail. SELFTEST=1 keeps the
+# the very same protection assertions must then fail. MODE=kineticoff keeps
+# prevent_drowning=true but sets every prevent_kinetic=false — upstream gates
+# the drowning hit on the kinetic flag alone (ArmorEvents.java:34), so the hat
+# must NOT cancel drown there. SELFTEST=1 keeps the
 # default config and inverts the fire assertion, so the run must fail too.
+#
+# Slice 2 adds LEG=defence: the twelve pieces' upstream `DefenseValues` carried
+# as `minecraft:attribute_modifiers`. It reads `/attribute @s minecraft:armor get`
+# before and after each piece (empty-slot control = base 0) and asserts the exact
+# artefact value per piece and per full set, plus `armor_toughness`.
+# `LEG=defence SELFTEST=defence` inverts the first tier's first piece and must
+# fail; the three original legs (default/control/selftest) are untouched.
 set -euo pipefail
 
 CLONE=${CAMPAIGN_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
 PORT=$CLONE/ports/allthearcanistgear
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-1d63e0a5/horizon-ctl}
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-11cd443/horizon-ctl}
 GAME=${GAME:-$PORT/target/horizon-cargo/fast/horizon-client}
-CONTROL_GAME=${CONTROL_GAME:-$CLONE/ports/_shared/bin/horizon-1d63e0a5/horizon-client}
+CONTROL_GAME=${CONTROL_GAME:-$CLONE/ports/_shared/bin/horizon-11cd443/horizon-client}
 RES=${RES:-${HORIZON_RES:-$HOME/.local/horizon-client/26.3}}
 SOCK=${SOCK:-/tmp/opencode/allthearcanistgear-e2e.sock}
 E2E_TMP=${E2E_TMP:-/tmp/opencode}
 MODE=${MODE:-default}
 SELFTEST=${SELFTEST:-0}
+LEG=${LEG:-default}
 WORLD=ATGearE2E
 
 [ -x "$CTL" ] || { echo "missing horizon-ctl: $CTL" >&2; exit 1; }
@@ -70,6 +81,33 @@ if [ "$MODE" = control ]; then
         done
     done > "$SCRATCH/config/allthearcanistgear.conf"
     echo "control: every capability flag is false"
+elif [ "$MODE" = kineticoff ]; then
+    # The default per-tier flags with only prevent_kinetic cleared: leg C's hat
+    # must stop cancelling drown even though prevent_drowning stays true.
+    cat > "$SCRATCH/config/allthearcanistgear.conf" <<'EOF'
+allthemodium_prevent_drowning = true
+allthemodium_prevent_kinetic = false
+allthemodium_prevent_fire = true
+allthemodium_prevent_dragons_breath = false
+allthemodium_prevent_wither = false
+allthemodium_prevent_levitation = false
+allthemodium_prevent_fall_damage = true
+vibranium_prevent_drowning = true
+vibranium_prevent_kinetic = false
+vibranium_prevent_fire = true
+vibranium_prevent_dragons_breath = false
+vibranium_prevent_wither = true
+vibranium_prevent_levitation = false
+vibranium_prevent_fall_damage = true
+unobtainium_prevent_drowning = true
+unobtainium_prevent_kinetic = false
+unobtainium_prevent_fire = true
+unobtainium_prevent_dragons_breath = true
+unobtainium_prevent_wither = true
+unobtainium_prevent_levitation = true
+unobtainium_prevent_fall_damage = true
+EOF
+    echo "kineticoff: default flags with prevent_kinetic=false (prevent_drowning stays true)"
 else
     cat > "$SCRATCH/config/allthearcanistgear.conf" <<'EOF'
 # All The Arcanist Gear — armour protection flags.
@@ -139,6 +177,86 @@ expect_effect() {
 armor_item() { ctl inventory | jq -r --arg p "$1" '.armor[] | select(.part == $p) | .item // ""'; }
 item_count() { ctl inventory | jq -r --arg i "$1" '.counts[$i] // 0'; }
 
+# `/attribute @s <id> get` is answered on the integrated server as
+# "<target>'s <id> is <value>"; `ctl command` returns that line in `.chat`.
+# Parse the number from the reply — the absence of an error is not evidence.
+attribute() {
+    ctl command "attribute @s $1 get" \
+        | jq -r '.chat[]?' \
+        | grep -oE 'is -?[0-9]+(\.[0-9]+)?' | head -1 | awk '{print $2}' \
+        || true
+}
+expect_attribute() { # id want tol label
+    local got
+    got=$(attribute "$1")
+    if [ -z "$got" ] || ! awk -v got="$got" -v want="$2" -v tol="$3" \
+        'BEGIN { d = got - want; if (d < 0) d = -d; exit !(d <= tol) }'; then
+        echo "raw reply: $(ctl command "attribute @s $1 get" 2>&1)" >&2
+        fail "$4: expected $1 = $2, got ${got:-nothing}"
+    fi
+    echo "$1 = $got ($4)"
+}
+
+# Slice 2's fail-capable oracle: the artefact table from ServerConfig.java
+# (DefenseValues head/chest/legs/boots + tier toughness), read at commit
+# 0c15d90b. Columns: tier part slot piece_armor tier_toughness.
+#
+# Each piece is worn ALONE for its exact assertion: minecraft:armor and
+# minecraft:armor_toughness are vanilla RangedAttributes capped at 30 / 20,
+# so the raw full-set sums 32/40 and 24 are clamped in game. The per-piece
+# values (4..13) are below the cap and can be asserted exactly; the full-set
+# leg asserts the clamped reads and records the cap as a vanilla behaviour
+# (upstream NeoForge has the same maxima, so this is faithful).
+DEFENCE_ROWS="
+allthemodium hat head 4 4
+allthemodium robes chest 9 4
+allthemodium leggings legs 7 4
+allthemodium boots feet 4 4
+vibranium hat head 6 5
+vibranium robes chest 11 5
+vibranium leggings legs 9 5
+vibranium boots feet 6 5
+unobtainium hat head 8 6
+unobtainium robes chest 13 6
+unobtainium leggings legs 11 6
+unobtainium boots feet 8 6
+"
+defence_leg() {
+    echo "== defence: empty-slot control reads the base attribute =="
+    clear_armor
+    expect_attribute minecraft:armor 0 0 "empty slots: base armour"
+    expect_attribute minecraft:armor_toughness 0 0 "empty slots: base toughness"
+
+    echo "== defence: exact artefact value of every piece, worn alone =="
+    local tier part slot piece toughness
+    while read -r tier part slot piece toughness; do
+        [ -n "$tier" ] || continue
+        clear_armor
+        equip "$slot" "allthearcanistgear:${tier}_${part}"
+        local want=$piece
+        if [ "$SELFTEST" = defence ] && [ "$tier" = allthemodium ] && [ "$part" = hat ]; then
+            want=$((piece + 1))
+            echo "SELFTEST=defence: inverted $tier $part armour $piece -> $want"
+        fi
+        expect_attribute minecraft:armor "$want" 0 "$tier $part: exact per-piece armour"
+        expect_attribute minecraft:armor_toughness "$toughness" 0 "$tier $part: exact tier toughness"
+    done <<< "$DEFENCE_ROWS"
+
+    echo "== defence: full sets stack, then read at vanilla's 30/20 attribute cap =="
+    local fullset
+    for fullset in "allthemodium 24 16" "vibranium 30 20" "unobtainium 30 20"; do
+        set -- $fullset
+        clear_armor
+        equip head "allthearcanistgear:$1_hat"
+        equip chest "allthearcanistgear:$1_robes"
+        equip legs "allthearcanistgear:$1_leggings"
+        equip feet "allthearcanistgear:$1_boots"
+        expect_attribute minecraft:armor "$2" 0 "$1 full set: stacked armor (vanilla cap 30)"
+        expect_attribute minecraft:armor_toughness "$3" 0 "$1 full set: stacked toughness (vanilla cap 20)"
+    done
+    clear_armor
+}
+
 equip() { # part id
     ctl command "item replace entity @s armor.$1 with $2" >/dev/null || fail "cannot equip $2 into $1"
     ctl wait 3
@@ -169,6 +287,12 @@ give_effect() {
     ctl wait 4
 }
 clear_effects() { ctl command "effect clear @s" >/dev/null; ctl wait 3; }
+
+if [ "$LEG" = defence ]; then
+    defence_leg
+    echo "PASS: every piece carries the artefact's exact per-slot armour (4/9/7/4, 6/11/9/6, 8/13/11/8) and tier toughness (4/5/6) as item modifiers; an empty-slot control reads 0, and full sets stack to 24/30/30 armour and 16/20/20 toughness at vanilla's 30/20 attribute cap"
+    exit 0
+fi
 
 echo "== every carried armour id is giveable; an unknown id is refused =="
 ITEMS="allthearcanistgear:allthemodium_hat allthearcanistgear:allthemodium_robes \
@@ -252,7 +376,11 @@ expect_hurt "bare head: drown hurts"
 heal_full
 equip head allthearcanistgear:allthemodium_hat
 hit drown
-expect_health 20 "the worn hat cancels drown damage"
+if [ "$MODE" = kineticoff ]; then
+    expect_hurt "kinetic off but drowning flag on: the worn hat does NOT cancel drown (upstream gates on kinetic)"
+else
+    expect_health 20 "the worn hat cancels drown damage"
+fi
 clear_armor; heal_full
 
 echo "== D: leggings prevent wither damage; only unobtainium does wither effect =="

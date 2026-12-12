@@ -5,11 +5,21 @@ by **Jarva** (LGPL-3.0-or-later), version 1.21.1-21.3.2. The complete upstream
 source is at <https://github.com/Jarva/All-The-Arcanist-Gear>; this port ships the
 same licence and its source.
 
-## What is ported (0.1.0)
+## What is ported (0.1.2)
 
 The twelve arcanist armour pieces — Allthemodium, Vibranium and Unobtainium
 hats, robes, leggings and boots — carried as items from vanilla armour
-templates, and the protective capabilities of upstream's `ArmorEvents.java`:
+templates, and the protective capabilities of upstream's `ArmorEvents.java`.
+Since 0.1.1 every piece also carries its upstream `DefenseValues` as vanilla
+item-attribute modifiers: per-slot armour `4/9/7/4` (Allthemodium),
+`6/11/9/6` (Vibranium) and `8/13/11/8` (Unobtainium), with tier toughness
+`4/5/6` on each piece. Upstream's knockback resistance is `0` for all three
+tiers, so no such modifier is emitted. Each piece's exact value is verified in
+game with `/attribute @s minecraft:armor get`. The raw full-set sums are
+`24/32/40` armour and `16/20/24` toughness, but `minecraft:armor` and
+`minecraft:armor_toughness` are vanilla attributes capped at **30** and **20**,
+so the higher tiers read back clamped at those values in game (upstream has the
+same vanilla maxima).
 
 | Piece | Protection | Config key |
 |---|---|---|

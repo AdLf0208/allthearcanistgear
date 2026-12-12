@@ -1,14 +1,14 @@
-# Package receipt — allthearcanistgear 0.1.0
+# Package receipt — allthearcanistgear 0.1.2
 
 | field | value |
 |---|---|
-| version | `0.1.0` |
+| version | `0.1.2` |
 | file | `allthearcanistgear.hmod` |
-| bytes | 47,097 |
-| sha256 | `118443ef640e667818e45ec5bd56d0140a4270d91cade60ab5440fb3482f86c0` |
+| bytes | 51,436 |
+| sha256 | `6a74c624dea064cc335928db1644a63e1f7b0f90361157e0b24919b6b0861516` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
-| horizon | `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` |
+| horizon | `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` |
 | horizon-mixins | `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` |
 
 ## Verification of these exact bytes

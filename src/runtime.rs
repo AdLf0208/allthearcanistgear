@@ -157,6 +157,83 @@ pub fn tier_of_item(id: &str) -> Option<(Tier, Slot)> {
     None
 }
 
+/// `ArmorSetConfig.DefenseValues` from `ServerConfig.java` (record order:
+/// `head, chest, legs, boots, toughness, knockbackResistance`).
+///
+/// The first four are per-slot `minecraft:armor` item-attribute modifiers;
+/// `toughness` is the tier's `minecraft:armor_toughness` modifier on every
+/// piece. Upstream's `knockbackResistance` is a `double` that is `0` for all
+/// three tiers, so no knockback modifier is emitted (it skips zero values).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DefenseValues {
+    pub head: u32,
+    pub chest: u32,
+    pub legs: u32,
+    pub boots: u32,
+    pub toughness: u32,
+    pub knockback_resistance: u32,
+}
+
+impl DefenseValues {
+    /// The record's fields in declaration order, for table assertions.
+    pub fn as_tuple(self) -> (u32, u32, u32, u32, u32, u32) {
+        (
+            self.head,
+            self.chest,
+            self.legs,
+            self.boots,
+            self.toughness,
+            self.knockback_resistance,
+        )
+    }
+
+    /// The per-piece `minecraft:armor` value for a vanilla equipment slot.
+    pub fn armor(self, slot: Slot) -> u32 {
+        match slot {
+            Slot::Head => self.head,
+            Slot::Chest => self.chest,
+            Slot::Legs => self.legs,
+            Slot::Feet => self.boots,
+        }
+    }
+
+    /// The armor a full set of this tier contributes (the in-game oracle).
+    pub fn set_armor(self) -> u32 {
+        self.head + self.chest + self.legs + self.boots
+    }
+}
+
+/// The three tiers' defence values, transcribed from upstream's `ServerConfig.java`
+/// at commit `0c15d90b18b54f6ea11fe9c92636145f9e090e96`.
+pub fn defense_values(tier: Tier) -> DefenseValues {
+    match tier {
+        Tier::Allthemodium => DefenseValues {
+            head: 4,
+            chest: 9,
+            legs: 7,
+            boots: 4,
+            toughness: 4,
+            knockback_resistance: 0,
+        },
+        Tier::Vibranium => DefenseValues {
+            head: 6,
+            chest: 11,
+            legs: 9,
+            boots: 6,
+            toughness: 5,
+            knockback_resistance: 0,
+        },
+        Tier::Unobtainium => DefenseValues {
+            head: 8,
+            chest: 13,
+            legs: 11,
+            boots: 8,
+            toughness: 6,
+            knockback_resistance: 0,
+        },
+    }
+}
+
 /// The flags for all three tiers, read from `config/allthearcanistgear.conf`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -318,9 +395,12 @@ pub fn cancels_fall(loadout: &Loadout, config: &Settings) -> bool {
 /// piece in one slot and that tier's flag. A fall is not a damage hit here.
 pub fn cancels_damage(loadout: &Loadout, config: &Settings, damage_type: &str) -> bool {
     match classify_damage(damage_type) {
+        // Upstream gates the drowning hit on `prevent_kinetic`
+        // (`ArmorEvents.java:34`); `prevent_drowning` is defined in
+        // `ArmorSetConfig` but never read as a gate there, so it is inert.
         DamageKind::Drowning => loadout
             .caps(Slot::Head, config)
-            .is_some_and(|c| c.prevent_drowning || c.prevent_kinetic),
+            .is_some_and(|c| c.prevent_kinetic),
         DamageKind::FlyIntoWall => loadout
             .caps(Slot::Head, config)
             .is_some_and(|c| c.prevent_kinetic),
@@ -351,9 +431,71 @@ pub fn denies_effect(loadout: &Loadout, config: &Settings, effect: &str) -> bool
     }
 }
 
+/// Upstream's `ArmorEvents.java:33-38` drowning branch in full: the hit is
+/// cancelled **and** `entity.setAirSupply(entity.getMaxAirSupply())` restores
+/// the lung. The hook that carries that is `living_breathe`, which decides the
+/// same way the damage branch does — hat + `prevent_kinetic` — because
+/// `prevent_drowning` is defined at `ArmorSetConfig.java:123` but referenced
+/// nowhere in upstream's code, so it is inert there and left inert here.
+///
+/// The air logic hands us its own `consume`/`refill` for the tick; we replace
+/// them only where `can_breathe` is false (the only state upstream's hook ever
+/// sees, since it fires from the drowning path) and the hat denies drowning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Breathe {
+    pub consume: i32,
+    pub refill: i32,
+}
+
+/// The full lung after `refill` is applied: vanilla clamps at the maximum.
+pub fn breathe_decision(
+    loadout: &Loadout,
+    config: &Settings,
+    can_breathe: bool,
+    air: i32,
+    max_air: i32,
+) -> Breathe {
+    if can_breathe || !cancels_damage(loadout, config, "minecraft:drown") {
+        return Breathe {
+            consume: 0,
+            refill: 0,
+        };
+    }
+    Breathe {
+        consume: 0,
+        refill: (max_air - air).max(0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defence_values_match_upstream_server_config() {
+        // ServerConfig.java at 0c15d90b: DefenseValues(head, chest, legs,
+        // boots, toughness, knockbackResistance). The four armour numbers are
+        // per-slot `minecraft:armor` modifiers; toughness is per piece; the
+        // upstream knockback resistance is 0 for every tier.
+        let a = defense_values(Tier::Allthemodium);
+        assert_eq!(a.as_tuple(), (4, 9, 7, 4, 4, 0));
+        let v = defense_values(Tier::Vibranium);
+        assert_eq!(v.as_tuple(), (6, 11, 9, 6, 5, 0));
+        let u = defense_values(Tier::Unobtainium);
+        assert_eq!(u.as_tuple(), (8, 13, 11, 8, 6, 0));
+
+        // The full-set sums are what `/attribute @s minecraft:armor get`
+        // must read for each worn tier.
+        assert_eq!(a.set_armor(), 24);
+        assert_eq!(v.set_armor(), 32);
+        assert_eq!(u.set_armor(), 40);
+
+        // `armor(slot)` follows the record's head/chest/legs/boots order.
+        assert_eq!(a.armor(Slot::Head), 4);
+        assert_eq!(a.armor(Slot::Chest), 9);
+        assert_eq!(a.armor(Slot::Legs), 7);
+        assert_eq!(a.armor(Slot::Feet), 4);
+    }
 
     #[test]
     fn upstream_defaults_are_per_tier() {
@@ -508,5 +650,148 @@ mod tests {
             "vibranium lacks levitation"
         );
         assert!(!denies_effect(&w, &cfg, "minecraft:darkness"));
+    }
+
+    #[test]
+    fn the_hat_is_what_upstream_gates_drowning_on() {
+        // ArmorEvents.java:34 gates the drowning hit on `EquipmentSlot.HEAD`
+        // and `ArmorSetConfig::preventKinetic` — NOT on `prevent_drowning`,
+        // and preferDrowning is defined at :123 but referenced nowhere in the
+        // code, so the flag is inert upstream. The port follows the code.
+        let cfg = Settings::default();
+        let mut w = Loadout::default();
+        w.wear(Slot::Head, Tier::Allthemodium);
+        assert!(cancels_damage(&w, &cfg, "minecraft:drown"));
+
+        let mut kinetic_off = Settings::default();
+        kinetic_off.get_mut(Tier::Allthemodium).prevent_kinetic = false;
+        assert!(
+            !cancels_damage(&w, &kinetic_off, "minecraft:drown"),
+            "the hat's kinetic flag is what gates drowning upstream"
+        );
+
+        let mut drowning_off = Settings::default();
+        drowning_off.get_mut(Tier::Allthemodium).prevent_drowning = false;
+        assert!(
+            cancels_damage(&w, &drowning_off, "minecraft:drown"),
+            "prevent_drowning is inert upstream, so clearing it changes nothing"
+        );
+
+        // Every tier ships both flags true, so no in-game tier can tell the two
+        // rules apart; the difference is only observable through the config.
+        for tier in Tier::ALL {
+            let caps = cfg.get(tier);
+            assert!(caps.prevent_kinetic && caps.prevent_drowning);
+        }
+    }
+
+    #[test]
+    fn the_air_supply_is_refilled_on_the_tick_drowning_is_cancelled() {
+        // ArmorEvents.java:35-38: the drowning branch is
+        // `entity.setAirSupply(entity.getMaxAirSupply()); event.setCanceled(true);`
+        // Slice 1 cancelled the damage and recorded "no air-write helper" as a
+        // deviation; the pin 11cd443 surface has `EntityRef::air_supply`,
+        // `EntityRef::max_air_supply` and `EntityRef::set_air_supply`, so the
+        // refill is expressible and the deviation is withdrawn.
+        let cfg = Settings::default();
+        let mut w = Loadout::default();
+        w.wear(Slot::Head, Tier::Vibranium);
+
+        // Underwater, air at 40 of a 300 maximum, a hat that denies drowning.
+        assert_eq!(
+            breathe_decision(&w, &cfg, false, 40, 300),
+            Breathe {
+                consume: 0,
+                refill: 260
+            },
+            "a denying hat refills to the maximum, exactly as upstream's setAirSupply(max)"
+        );
+        // Already full: nothing to add, and nothing consumed.
+        assert_eq!(
+            breathe_decision(&w, &cfg, false, 300, 300),
+            Breathe {
+                consume: 0,
+                refill: 0
+            },
+            "a full lung stays full instead of refilling past its maximum"
+        );
+        // Dolphins have 4800; the refill follows the entity's own maximum.
+        assert_eq!(
+            breathe_decision(&w, &cfg, false, 0, 4800),
+            Breathe {
+                consume: 0,
+                refill: 4800
+            }
+        );
+        // The air logic's own answer is left alone where it says the entity breathes.
+        assert_eq!(
+            breathe_decision(&w, &cfg, true, 40, 300),
+            Breathe {
+                consume: 0,
+                refill: 0
+            },
+            "a breathing entity keeps vanilla's own refill, not ours"
+        );
+    }
+
+    #[test]
+    fn the_air_refill_needs_the_hat_and_its_kinetic_flag() {
+        let cfg = Settings::default();
+        let none = Loadout::default();
+        assert_eq!(
+            breathe_decision(&none, &cfg, false, 40, 300),
+            Breathe {
+                consume: 0,
+                refill: 0
+            },
+            "bare head: vanilla's consume path is untouched"
+        );
+
+        let mut w = Loadout::default();
+        w.wear(Slot::Chest, Tier::Unobtainium);
+        assert_eq!(
+            breathe_decision(&w, &cfg, false, 40, 300),
+            Breathe {
+                consume: 0,
+                refill: 0
+            },
+            "the robes are not the hat"
+        );
+
+        let mut w = Loadout::default();
+        w.wear(Slot::Head, Tier::Allthemodium);
+        let mut off = Settings::default();
+        off.get_mut(Tier::Allthemodium).prevent_kinetic = false;
+        assert_eq!(
+            breathe_decision(&w, &off, false, 40, 300),
+            Breathe {
+                consume: 0,
+                refill: 0
+            },
+            "the config flag is load-bearing: clearing it stops the refill"
+        );
+    }
+
+    #[test]
+    fn a_dolphin_drying_out_is_not_refilled_underwater_breathing_logic() {
+        // `can_breathe == false` is the only case upstream's setAirSupply sees:
+        // its hook is the drowning *hit*, which only fires once the air is gone.
+        // A player at 0 air on the drowning tick is the in-game case the e2e
+        // drives; `consume` must not also drain the air we just restored.
+        let cfg = Settings::default();
+        let mut w = Loadout::default();
+        w.wear(Slot::Head, Tier::Unobtainium);
+        let d = breathe_decision(&w, &cfg, false, 0, 300);
+        assert_eq!(
+            d,
+            Breathe {
+                consume: 0,
+                refill: 300
+            }
+        );
+        assert!(
+            d.consume == 0 && d.refill > 0,
+            "a restored lung is neither drained nor refilled twice"
+        );
     }
 }
