@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# In-game check for All The Arcanist Gear 0.1.2 (SDK pin 11cd443).
+# In-game check for All The Arcanist Gear 0.1.3 (SDK pin 11cd443).
 #
 # The package is a flat `.hmod` compiled into the game by the launcher, so GAME
 # must name that build and CTL its own control tool:
@@ -29,6 +29,14 @@
 # artefact value per piece and per full set, plus `armor_toughness`.
 # `LEG=defence SELFTEST=defence` inverts the first tier's first piece and must
 # fail; the three original legs (default/control/selftest) are untouched.
+#
+# Slice 4 adds LEG=air: real submersion in a water tank. Air is read back with
+# `/data get entity @s Air` through `ctl command` (the dedicated ctl `state`
+# reply carries no air field at this pin), parsed as a number. Bare-headed the
+# air must drain; with the hat worn and `prevent_kinetic` on it must be
+# restored to the 300 maximum; with `MODE=kineticoff` it must stay drained
+# (upstream gates the drowning branch on the kinetic flag alone).
+# `LEG=air SELFTEST=air` inverts the restored value and must fail.
 set -euo pipefail
 
 CLONE=${CAMPAIGN_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
@@ -287,6 +295,77 @@ give_effect() {
     ctl wait 4
 }
 clear_effects() { ctl command "effect clear @s" >/dev/null; ctl wait 3; }
+
+# The air oracle: `/data get entity @s Air` answered on the integrated server
+# as "<player> has the following entity data: <n>"; parse the trailing number.
+# (ctl `state`'s player object has no air field at pin 11cd443 — measured.)
+air() {
+    ctl command "data get entity @s Air" \
+        | jq -r '.chat[]?' \
+        | tail -1 \
+        | grep -oE -- '-?[0-9]+' | tail -1 \
+        || true
+}
+
+air_leg() {
+    echo "== air: real submersion rig (stone tank, water column, survival) =="
+    ctl command "gamerule natural_health_regeneration false" >/dev/null
+    ctl command "gamerule spawn_mobs false" >/dev/null
+    ctl command "difficulty normal" >/dev/null
+    ctl command "gamemode survival" >/dev/null
+    # Shell, then carve the water column inside it: interior x/z in [-2,2],
+    # water at y 201..203, stone floor at 200, stone ceiling at 204.
+    ctl command "fill -3 200 -3 3 204 3 minecraft:stone" >/dev/null \
+        || fail "cannot build the submersion tank shell"
+    ctl command "fill -2 201 -2 2 203 2 minecraft:water" >/dev/null \
+        || fail "cannot fill the submersion tank"
+    clear_armor
+    submerge() {
+        ctl command "tp @s 0.5 201 0.5" >/dev/null || fail "cannot teleport into the tank"
+        ctl wait 6
+    }
+
+    echo "== air: bare-headed submersion must drain air =="
+    submerge
+    ctl wait 80
+    bare=$(air)
+    echo "air bare-headed (submerged, 80 ticks): ${bare:-nothing}"
+    [ -n "$bare" ] || fail "no parsed air value from /data get entity @s Air: the air read oracle is absent"
+    [ "$bare" -lt 280 ] || fail "bare-headed air did not drain: expected < 280, got $bare"
+    [ "$bare" -gt 0 ] || fail "bare-headed air hit zero during the drain window: $bare"
+    echo "air drained bare-headed: $bare (< 280)"
+
+    echo "== air: the worn hat restores air to the maximum (upstream setAirSupply(max)) =="
+    equip head allthearcanistgear:allthemodium_hat
+    submerge
+    ctl wait 40
+    hat=$(air)
+    echo "air with hat (submerged, 40 ticks): ${hat:-nothing}"
+    if [ "$MODE" = kineticoff ]; then
+        [ -n "$hat" ] || fail "no parsed air value with the hat on (kineticoff)"
+        [ "$hat" -lt 280 ] || fail "kinetic off: the hat must NOT refill air, got $hat"
+        echo "air stays drained with kinetic off: $hat (< 280)"
+    else
+        local want=300
+        if [ "$SELFTEST" = air ]; then
+            want=299
+            echo "SELFTEST=air: inverted restored air 300 -> $want"
+        fi
+        [ "$hat" = "$want" ] || fail "hat-worn air: expected $want, got ${hat:-nothing}"
+        echo "air restored with hat: $hat"
+    fi
+    clear_armor
+}
+
+if [ "$LEG" = air ]; then
+    air_leg
+    if [ "$MODE" = kineticoff ]; then
+        echo "PASS: real submersion drains bare-headed and stays drained with the hat when prevent_kinetic is off; air read parsed from /data get entity @s Air"
+    else
+        echo "PASS: real submersion drains bare-headed and the worn hat restores air to 300 while prevent_kinetic is on; air read parsed from /data get entity @s Air"
+    fi
+    exit 0
+fi
 
 if [ "$LEG" = defence ]; then
     defence_leg

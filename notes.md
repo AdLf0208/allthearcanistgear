@@ -6,7 +6,7 @@
 | Mod version | 1.21.1-21.3.2 (`allthearcanistgear-1.21.1-21.3.2.jar`, 375,904 B, kept in `../_shared/licence-cache/`) |
 | Upstream | <https://github.com/Jarva/All-The-Arcanist-Gear>, default branch `main`, tree `0c15d90b18b54f6ea11fe9c92636145f9e090e96`; author **Jarva** |
 | Licence | **LGPL-3.0-or-later** — the repo `LICENSE` says "either version 3 … or (at your option) any later version", the jar's `neoforge.mods.toml` says `license = "LGPLv3"`, and there is **no** ARR asset clause. Rank 1, publishable under the same licence with the complete source; `LICENSE` and `LICENSE-NOTICE.md` ship inside the package. |
-| Pin | SDK `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`, mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3 (0.1.2 re-cut; 0.1.0/0.1.1 were built at the retired `0a875da…`) |
+| Pin | SDK `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`, mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3 (0.1.2 re-cut; 0.1.3 air-refill wiring; 0.1.0/0.1.1 were built at the retired `0a875da…`) |
 | Approach (`horizon/docs/modpacks.md`) | `content`/`logic` → carried content (12 item declarations, models, textures, lang, creative tab) + hooks for the armour's own behaviour. Not `data` (it is all behaviour) and not `client` (nothing here draws). |
 | First publication | **0.1.0**, `name = "All The Arcanist Gear"`, id stays `allthearcanistgear` |
 
@@ -60,7 +60,7 @@ The first `cargo test --offline` was run with only the tests written and watched
 |---|---|
 | `register` | resolves the twelve item keys and the wither/levitation effect keys |
 | `server_about_to_start` | reads `config/allthearcanistgear.conf`, writing upstream's defaults when absent |
-| `player_tick_post` | reads the four armour slots, caches the loadout by entity id |
+| `player_tick_post` | reads the four armour slots, caches the loadout by entity id; refills air to the entity maximum when submerged under a drowning-denying hat (slice 4) |
 | `living_fall` (v2) | `Flow::Cancel` when the boots' tier enables `prevent_fall_damage` |
 | `living_incoming_damage` (v1) | cancels drowning, fly-into-wall, fire, dragon-breath and wither hits |
 | `living_drown` (v3) | cancels the drowning tick (no damage, no bubbles) when the hat prevents it |
@@ -75,6 +75,7 @@ The first `cargo test --offline` was run with only the tests written and watched
 | fire prevention (robes) | tested | bare `in_fire` → 15, allthemodium robes → 20 |
 | dragon breath (robes) | tested | allthemodium → 15, unobtainium → 20 |
 | drowning (hat) | tested | bare `drown` → 15, allthemodium hat → 20; slice 3 `MODE=kineticoff` leg: kinetic off + drowning flag on → hat does **not** cancel (15) |
+| air refill (hat, real submersion) | tested | slice 4 `LEG=air`: bare-headed submerged air drains to 210 (80 ticks), worn allthemodium hat restores to **300**, `MODE=kineticoff` stays drained, `SELFTEST=air` inverted → `EXIT:1`; air parsed from `/data get entity @s Air` |
 | wither damage (leggings) | tested | bare → 15, vibranium → 20 |
 | wither / levitation effects (leggings) | tested | allthemodium/vibranium land, unobtainium denies (parsed `ctl effects` id) |
 | per-tier config, seven flags | tested | config-off control leg fails the protection assertions |
@@ -90,10 +91,10 @@ The first `cargo test --offline` was run with only the tests written and watched
 
 ## Deviations from upstream
 
-1. **Drowning air:** upstream refills the air supply when it cancels drowning; the pin has no air-write helper, so the drowning tick is cancelled (no damage, no bubbles) without restoring air.
+1. **Drowning air:** upstream refills the air supply when it cancels drowning. Slice 1 recorded "no air-write helper" as a deviation; slice 4 (0.1.3) withdrew it: `player_tick_post`'s `ServerHost` entity surface at `11cd443` reads `entity_is_under_water` / `entity_air_supply` / `entity_max_air_supply` and writes `entity_set_air_supply`, and the glue now restores air to the maximum under a denying hat (proven by `LEG=air`). The one semantic difference from upstream: upstream refills on the drowning tick itself; the port refills at every submerged player tick-post, which keeps the lung at the maximum continuously — the same observable (air reads 300, never drains).
 2. **Loadout cache:** upstream reads the worn stack at event time; the SDK's damage/fall/effect hooks cannot read an inventory, so the loadout is refreshed at each server player tick (one tick of latency after an equipment change).
 3. **Equipment read:** `inventory_slots` indices 36–39 are the four armour slots; no Curios slot exists, so those perks are blocked rather than faked.
-4. **Air refill rule unwired (slice 3):** `runtime::breathe_decision` + its tests exist, but the `living_breathe` event at `11cd443` carries only `entity/kind/can_breathe/consume/refill` (no air values) and its `LoopContext` offers no air read, so the rule cannot be fed as written. Deviation 1 stands until a slice wires it through a host air-write route with an in-game air oracle.
+4. **Air refill rule unwired (slice 3) — closed in slice 4:** the rule is now wired in glue only (`lib.rs::air_refill_target` + `player_tick_post`), fed by the `ServerHost` air readings instead of the `living_breathe` event (which carries no air values). `runtime.rs` is byte-identical to the 0.1.2 package (`verify-sdk-package`: runtime `88dd505796ec`); deviation 1 is withdrawn.
 
 ## Verification
 
@@ -289,22 +290,106 @@ repackage besides this re-cut were done here; the orchestrator attaches the
 receipt + `native-mods.json` with the 0.1.2 publication (PR #1879 response /
 Update record), which supersedes the 0.1.0 digest story.
 
+## Slice 4 — 0.1.3: the air refill wired (deviation 1 and 4 closed)
+
+Changelog 0.1.3: the submerged player under a hat whose tier enables
+prevent_kinetic now has the air supply restored to the entity maximum at
+every player tick while submerged, exactly upstream's setAirSupply to the
+maximum on the drowning branch. Bare-headed and with prevent_kinetic off the
+air drains normally. No other behaviour changes; the package is a glue-only
+change over 0.1.2 and runtime.rs is byte-identical to the 0.1.2 package.
+
+### Probe first (the gate)
+
+- Write surface exists: pin `host/entities.rs` has `entity_is_in_water`
+  (:520), `entity_is_under_water` (:526), `entity_air_supply` (:558),
+  `entity_max_air_supply` (:563) and `entity_set_air_supply` (:1038), with
+  generated `EntityRef` handles `is_under_water`, `air_supply`,
+  `max_air_supply` (`&dyn Host`) and `set_air_supply`
+  (`&mut dyn ServerHost`). `player_tick_post` holds
+  `HostSide::Server(&mut dyn ServerHost)` and `event.player.entity()`, so the
+  refill is expressible in glue only. Full citations in
+  `evidence/airrefill/PROBE.md`.
+- Readback oracle: ctl `state` carries no air field at this pin (player:
+  position, velocity, on_ground, health, max_health, food) and there is no
+  dedicated ctl air command. But `/data get entity @s Air` is implemented in
+  the pin and parses through `ctl command` like slice 2's `/attribute` read.
+  So the slice is **not** `blocked(no-air-read-oracle)`.
+- In-game red on the unwired 0.1.2 launcher binary (`LEG=air`,
+  `evidence/airrefill/e2e-air-red012.log`): bare-headed submerged air parsed
+  **210** after 80 ticks, hat worn still parsed **148** —
+  `FAIL: hat-worn air: expected 300, got 148`, `EXIT:1`. The oracle works;
+  only the wiring was missing.
+
+### Wiring (glue only, TDD red first)
+
+One new glue helper, `air_refill_target` in `src/lib.rs`: submerged is the
+negation of vanilla's `can_breathe`, so the readings feed the existing
+`runtime::breathe_decision` unchanged; a positive refill writes
+`air + refill` (the entity maximum) through `entity_set_air_supply`, and
+every other case (missing reading, breathing, bare head, kinetic off, already
+full) writes nothing. `player_tick_post` calls it after refreshing the
+loadout cache. The one semantic difference from upstream is recorded in
+deviation 1: refill happens every submerged tick-post rather than only on
+the drowning tick, which is observably the same (air pinned at 300, never
+drains) and matches upstream once its branch fires.
+
+Unit red first: the new glue test alone failed with **8 × E0425**
+(`air_refill_target` not found), exit 101 (`evidence/airrefill/runtime-air-red.log`).
+Green after wiring: **13 passed** (12 runtime + 1 glue), 0 failed.
+
+### Verification (0.1.3, evidence in `evidence/airrefill/` and `ports/_shared/evidence/allthearcanistgear/repin-11cd443/`)
+
+Scoped steps (proof-slice routing): `test` / `lint` / `fmt` / `build` /
+`check` steps via `build-slot.sh run` (fmt local with `BUILD_LOCAL=1`),
+launcher build via `build-slot.sh run --step build` local, game legs via
+`build-slot.sh e2e` with the launcher `GAME`/`CTL` env, headless.
+
+| Step | Result |
+|---|---|
+| probe | write surface + `/data get entity @s Air` oracle both present — `evidence/airrefill/PROBE.md`; in-game red on 0.1.2: bare 210, hat 148, `FAIL`/`EXIT:1` |
+| unit red | 8 × E0425, exit 101 — `runtime-air-red.log` |
+| `cargo test --offline` | **13 passed, 0 failed** — `sdk-test-airrefill.log` |
+| `cargo fmt` (local slot) | exit 0 — `sdk-fmt-airrefill.log` |
+| `cargo clippy --all-targets --offline -- -D warnings` | exit 0, 0 warnings — `sdk-clippy-airrefill.log` |
+| build ×2 | byte-identical, **52,772 B**, sha256 `bf8150a556908904c0291248fce189645d25b130e8c00d15839783a1f914fd49`, 58 entries — `build1-airrefill.log`/`build2-airrefill.log` |
+| `cargo horizon-mod check` (+`--json`) | `native-1/11cd443…/e59da909…`, exit 0 — `sdk-check-airrefill.log` |
+| `cargo horizon-mod fits --build 11cd443…` | `11cd443  made for`, exit 0 — `sdk-fits-airrefill.log` |
+| package verifier | `verify-sdk-package.py` **1/1, exit 0**; runtime byte-identical `88dd505796ec` |
+| launcher build | `native-11cd443-beb58f371e26`, allthearcanistgear 0.1.3 compiled, exit 0 — `launcher-build-airrefill.log`; `native-mods-airrefill.json` (sha256 `27d45389…`) |
+| e2e `LEG=air` | **PASS + EXIT:0** — bare 210 → hat **300** — `e2e-air.log` |
+| e2e `LEG=air MODE=kineticoff` | **PASS + EXIT:0** — bare 211 → hat 155 (stays drained) — `e2e-air-kineticoff.log` |
+| e2e `LEG=air SELFTEST=air` | **FAIL + EXIT:1** — inverted expectation 299, got 300 — `e2e-air-selftest.log` |
+| e2e default | **PASS + EXIT:0** — `e2e-default.log` |
+| e2e `MODE=kineticoff` | **PASS + EXIT:0** — `e2e-kineticoff.log` |
+| e2e `SELFTEST=1` | **FAIL + EXIT:1** — inverted boots assertion — `e2e-selftest.log` |
+| e2e `LEG=defence` | **PASS + EXIT:0** — `e2e-defence.log` |
+| e2e `LEG=defence SELFTEST=defence` | **FAIL + EXIT:1** — inverted hat armour — `e2e-defence-selftest.log` |
+
+Vision: none — all legs headless, no screenshot taken; no visual claim made.
+Every air assertion is a parsed `/data get entity @s Air` value through
+`horizon-ctl`, with the bare-headed differential and the kinetic-off
+differential in the same legs.
+
+Delivered: `allthearcanistgear.hmod` (0.1.3) at the port root, 52,772 B,
+sha256 `bf8150a556908904c0291248fce189645d25b130e8c00d15839783a1f914fd49`.
+No push, no registry edit; the orchestrator appends 0.1.3 to PR #1879.
+
 ## Next slice
 
-First wire the **air refill** the Dec-09 prep designed but could not express:
-`runtime::breathe_decision` is unit-tested but unwired because
-`living_breathe`'s event has no air values and its `LoopContext` no air read
-(deviation 4). The honest route at `11cd443` is `player_tick_post`'s
-`ServerHost`, whose entity surface has `entity_air_supply` /
-`entity_max_air_supply` / `entity_set_air_supply`
-(`horizon-mod-vocab/src/host/entities.rs:556-563,1036-1038`): probe first
-whether `PlayerRef` yields a usable `EntityRef` there, and whether any
-`horizon-ctl` read exposes current air — stop with `blocked(no-air-read-oracle)`
-if neither works. Proof then: submerge the player (real water, not
-`/damage`), assert air drains bare-headed and is restored to 300 with the hat
-when `prevent_kinetic` is on, stays drained with kinetic off
-(`MODE=kineticoff` differential), `SELFTEST=air` inverting one value to
-`EXIT:1`. This closes deviation 1, the last slice-1 deviation.
+Probe the last unproven implemented rule: **fly-into-wall** (coverage row
+"fly-into-wall (hat) | not ported in e2e"). The rule is wired
+(`cancels_damage` on `minecraft:fly_into_wall`, hat + `prevent_kinetic`) and
+unit-tested, but no parsed in-game oracle was found in slice 1. First probe
+whether Horizon can produce the hit at all — `/damage @s 5
+minecraft:fly_into_wall` through `ctl command`, and a real collision (flight
+or sprint-jump into a stone wall) — reading parsed health from `ctl effects`
+each time; stop `blocked(no-flyintowall-oracle)` if neither reproduces a
+bare-headed hurt. If it reproduces, the proof is: bare-headed collision →
+health below 20, worn allthemodium hat → health 20, `MODE=kineticoff`
+differential back below 20, `SELFTEST=flyintowall` inverting the hat value
+to `EXIT:1`. It fits the same `logic` tier and the same hat gate; no new
+hook is needed either way.
 
 The **perk family** stays `blocked(no-curios-slot)`: at `11cd443`,
 `surface.json` mentions `curios:` only as example slot-group names
