@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# In-game check for All The Arcanist Gear 0.1.3 (SDK pin 11cd443).
+# In-game check for All The Arcanist Gear 0.1.4 (SDK pin 7ec3f5b).
 #
 # The package is a flat `.hmod` compiled into the game by the launcher, so GAME
 # must name that build and CTL its own control tool:
 #
-#   ports/tools/launcher-game.sh build allthearcanistgear
-#   eval "$(ports/tools/launcher-game.sh env allthearcanistgear)"
+#   ports/tools/gh-slice.sh prepare (hosted) allthearcanistgear
+#   eval "$(ports/tools/hosted workflow env (gh-slice.sh) allthearcanistgear)"
 #   ports/tools/build-slot.sh run --job e2e-allthearcanistgear \
 #       --port ports/allthearcanistgear --step e2e -- bash ports/allthearcanistgear/tools/e2e.sh
 #
@@ -37,13 +37,24 @@
 # restored to the 300 maximum; with `MODE=kineticoff` it must stay drained
 # (upstream gates the drowning branch on the kinetic flag alone).
 # `LEG=air SELFTEST=air` inverts the restored value and must fail.
+#
+# Slice 5 adds LEG=flyintowall: the last unproven implemented rule, hat +
+# prevent_kinetic on minecraft:fly_into_wall. Probe-first (evidence/
+# flyintowall/probe-flyintowall.log): `/damage @s 5 minecraft:fly_into_wall`
+# on a bare player reads health 20 -> 15 in both ctl effects and ctl state
+# (amount 10 -> 10), while a ground sprint into a stone wall does not hurt
+# and elytra activation through ctl did not engage FallFlying. The leg uses
+# the /damage route (the same route the fire/drown/wither legs use): bare
+# must read exactly 15, the worn allthemodium hat must hold 20, and with
+# MODE=kineticoff the hat must not cancel (15 again). `SELFTEST=flyintowall`
+# asserts the hat is hurt and must fail.
 set -euo pipefail
 
-CLONE=${CAMPAIGN_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
-PORT=$CLONE/ports/allthearcanistgear
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-11cd443/horizon-ctl}
+CLONE=${CLONE:-$(cd "$(dirname "$0")/.." && pwd)}
+PORT=${PORT:-$CLONE}
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-7ec3f5b/horizon-ctl}
 GAME=${GAME:-$PORT/target/horizon-cargo/fast/horizon-client}
-CONTROL_GAME=${CONTROL_GAME:-$CLONE/ports/_shared/bin/horizon-11cd443/horizon-client}
+CONTROL_GAME=${CONTROL_GAME:-$CLONE/ports/_shared/bin/horizon-7ec3f5b/horizon-client}
 RES=${RES:-${HORIZON_RES:-$HOME/.local/horizon-client/26.3}}
 SOCK=${SOCK:-/tmp/opencode/allthearcanistgear-e2e.sock}
 E2E_TMP=${E2E_TMP:-/tmp/opencode}
@@ -298,7 +309,8 @@ clear_effects() { ctl command "effect clear @s" >/dev/null; ctl wait 3; }
 
 # The air oracle: `/data get entity @s Air` answered on the integrated server
 # as "<player> has the following entity data: <n>"; parse the trailing number.
-# (ctl `state`'s player object has no air field at pin 11cd443 — measured.)
+# (ctl `state`'s player object had no air field at pin 11cd443, the pin it was
+# measured on; /data get entity @s Air is the oracle used at every pin since.)
 air() {
     ctl command "data get entity @s Air" \
         | jq -r '.chat[]?' \
@@ -357,12 +369,53 @@ air_leg() {
     clear_armor
 }
 
+flyintowall_leg() {
+    echo "== flyintowall: flat stone floor, survival (/damage route, probe-measured) =="
+    ctl command "gamerule natural_health_regeneration false" >/dev/null
+    ctl command "gamerule spawn_mobs false" >/dev/null
+    ctl command "difficulty normal" >/dev/null
+    ctl command "gamemode survival" >/dev/null
+    ctl command "fill -4 200 -4 4 200 4 minecraft:stone" >/dev/null \
+        || fail "cannot build the flyintowall floor"
+    ctl command "tp @s 0.5 201.5 0.5" >/dev/null || fail "cannot teleport to the floor"
+    ctl wait 30
+    clear_armor
+    heal_full
+
+    echo "== flyintowall: bare head, /damage 5 minecraft:fly_into_wall must hurt exactly 5 =="
+    hit fly_into_wall
+    expect_health 15 "bare head: fly_into_wall hurts (probe: /damage 5 reads 20 -> 15)"
+
+    heal_full
+    equip head allthearcanistgear:allthemodium_hat
+    hit fly_into_wall
+    if [ "$MODE" = kineticoff ]; then
+        expect_health 15 "kinetic off: the worn hat does NOT cancel fly_into_wall"
+    elif [ "$SELFTEST" = flyintowall ]; then
+        echo "SELFTEST=flyintowall: inverted hat assertion (must FAIL)"
+        expect_hurt "selftest: the equipped hat is asserted NOT to stop fly_into_wall (must FAIL)"
+    else
+        expect_health 20 "the worn allthemodium hat cancels fly_into_wall"
+    fi
+    clear_armor
+}
+
 if [ "$LEG" = air ]; then
     air_leg
     if [ "$MODE" = kineticoff ]; then
         echo "PASS: real submersion drains bare-headed and stays drained with the hat when prevent_kinetic is off; air read parsed from /data get entity @s Air"
     else
         echo "PASS: real submersion drains bare-headed and the worn hat restores air to 300 while prevent_kinetic is on; air read parsed from /data get entity @s Air"
+    fi
+    exit 0
+fi
+
+if [ "$LEG" = flyintowall ]; then
+    flyintowall_leg
+    if [ "$MODE" = kineticoff ]; then
+        echo "PASS: bare-headed fly_into_wall reads health 15 and, with prevent_kinetic off, the worn hat does not cancel it (health 15 again); health parsed from ctl effects"
+    else
+        echo "PASS: bare-headed fly_into_wall reads health 15 and the worn allthemodium hat holds health at 20 with prevent_kinetic on; health parsed from ctl effects"
     fi
     exit 0
 fi
@@ -422,7 +475,7 @@ heal_full
 equip feet allthearcanistgear:allthemodium_boots
 fall_from_10
 if [ "$SELFTEST" = 1 ]; then
-    expect_hurt "selftest: the equipped boots are asserted NOT to stop the fall (must FAIL)"
+    expect_hurt "the equipped boots are asserted NOT to stop the fall (selftest, must fail)"
 else
     expect_health 20 "the worn boots cancel the fall"
 fi
@@ -435,7 +488,7 @@ heal_full
 equip chest allthearcanistgear:allthemodium_robes
 hit in_fire
 if [ "$SELFTEST" = 1 ]; then
-    expect_hurt "selftest: the equipped robes are asserted NOT to stop fire (must FAIL)"
+    expect_hurt "the equipped robes are asserted NOT to stop fire (selftest, must fail)"
 else
     expect_health 20 "the worn robes cancel in_fire"
 fi
