@@ -5,7 +5,7 @@ by **Jarva** (LGPL-3.0-or-later), version 1.21.1-21.3.2. The complete upstream
 source is at <https://github.com/Jarva/All-The-Arcanist-Gear>; this port ships the
 same licence and its source.
 
-## What is ported (0.1.3)
+## What is ported (0.1.5)
 
 The twelve arcanist armour pieces — Allthemodium, Vibranium and Unobtainium
 hats, robes, leggings and boots — carried as items from vanilla armour

@@ -8,7 +8,7 @@
 # apparatus recipes and smithing recipes are not ported — see notes.md §Gaps.
 id = "allthearcanistgear"
 name = "All The Arcanist Gear"
-version = "0.1.3"
+version = "0.1.5"
 description = """The twelve Allthemodium, Vibranium and Unobtainium arcanist armour pieces. Each piece carries its upstream DefenceValues as vanilla item-attribute modifiers (per-slot armour 4/9/7/4, 6/11/9/6 and 8/13/11/8 across the tiers, with tier toughness 4/5/6). Wearing a piece grants the protection its upstream config enables: boots prevent fall damage, the hat prevents drowning and kinetic hits, the robes prevent fire and dragon's breath, and the leggings prevent wither damage and the wither/levitation effects. The settings live in config/allthearcanistgear.conf with upstream's defaults."""
 authors = ["Jarva", "AdLf0208"]
 api = "0.2"
@@ -16,6 +16,6 @@ side = "both"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
-horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+game = "26.4.1"
+horizon = "ee172b7b26ebc080a62d0914363e5e3c4de68c84"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
